@@ -1,0 +1,70 @@
+name: Build MPR APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    name: Build MPR Debug APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Unzip uploaded project
+        id: locate
+        run: |
+          rm -rf build_src
+          mkdir -p build_src
+          ZIP_FILE="$(find . -maxdepth 1 -name '*.zip' | head -n 1)"
+          if [ -z "$ZIP_FILE" ]; then
+            echo "No .zip file found in repository root!"
+            exit 1
+          fi
+          unzip -o "$ZIP_FILE" -d build_src
+          SETTINGS_FILE="$(find build_src -name 'settings.gradle.kts' | head -n 1)"
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "settings.gradle.kts not found inside zip!"
+            exit 1
+          fi
+          echo "project_dir=$(dirname "$SETTINGS_FILE")" >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Accept Android SDK licenses & install API 37.1
+        run: |
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" "build-tools;36.0.0"
+
+      - name: Set up Gradle 9.6.0
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '9.6.0'
+
+      - name: Build Debug APK
+        working-directory: ${{ steps.locate.outputs.project_dir }}
+        run: gradle assembleDebug --stacktrace
+
+      - name: Copy APK as MPR-debug.apk
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          APK_PATH="$(find "${{ steps.locate.outputs.project_dir }}/app/build/outputs/apk/debug" -name '*.apk' | head -n 1)"
+          if [ -z "$APK_PATH" ]; then
+            echo "Compiled debug APK not found!"
+            exit 1
+          fi
+          cp "$APK_PATH" "$GITHUB_WORKSPACE/dist/MPR-debug-r${{ github.run_number }}.apk"
+
+      - name: Upload direct MPR APK (no zip wrapper)
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/MPR-debug-r${{ github.run_number }}.apk
+          archive: false
+          retention-days: 30
